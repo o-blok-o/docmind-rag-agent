@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocMind RAG — Hybrid FTS5 + TF-IDF Assistant</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #111b2e;
+      --border: #1e2d4a;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --green: #10b981;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 320px 1fr;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    main {
+      padding: 28px 34px;
+      max-width: 960px;
+      width: 100%;
+    }
+    h1 { font-size: 1.35rem; font-weight: 700; }
+    .subtitle { font-size: 0.85rem; color: var(--muted); margin-top: 4px; }
+    .section-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .doc-list { display: flex; flex-direction: column; gap: 8px; }
+    .doc-item {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .doc-title { font-size: 0.88rem; font-weight: 600; }
+    .doc-meta { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+    .btn-del {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 3px 8px;
+      cursor: pointer;
+      font-size: 0.75rem;
+    }
+    .btn-del:hover { color: #f87171; border-color: #f87171; }
+    input, textarea, select {
+      width: 100%;
+      background: #09101d;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 0.9rem;
+    }
+    textarea { min-height: 90px; resize: vertical; }
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    .query-bar {
+      display: grid;
+      grid-template-columns: 1fr 160px 110px;
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .chip {
+      background: var(--accent-soft);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.3);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-top: 20px;
+    }
+    .badges { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .answer { white-space: pre-wrap; line-height: 1.58; font-size: 0.95rem; }
+    .source-card {
+      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 8px;
+      padding: 12px;
+      margin-top: 10px;
+      font-size: 0.85rem;
+      color: #cbd5e1;
+    }
+    .source-head { font-weight: 600; color: #93c5fd; margin-bottom: 5px; font-size: 0.8rem; }
+    @media (max-width: 860px) {
+      body { grid-template-columns: 1fr; }
+      .query-bar { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div>
+      <h1>DocMind RAG</h1>
+      <div class="subtitle">SQLite FTS5 + TF-IDF Hybrid Search</div>
+    </div>
+    <div>
+      <div class="section-label">Indexed Documents</div>
+      <div id="docList" class="doc-list"></div>
+    </div>
+    <div>
+      <div class="section-label">Add Knowledge Note</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <input id="docTitle" placeholder="Document title..." />
+        <textarea id="docContent" placeholder="Paste markdown or text..."></textarea>
+        <button class="primary" onclick="addDoc()">Index Document</button>
+      </div>
+    </div>
+  </aside>
+  <main>
+    <h2>Ask Your Knowledge Base</h2>
+    <div class="subtitle">Answers are strictly grounded in retrieved chunks using Reciprocal Rank Fusion (RRF).</div>
+    <div class="query-bar">
+      <input id="questionInput" placeholder="Ask a question across your documents..." />
+      <select id="providerSelect">
+        <option value="auto">Auto (Key or Demo)</option>
+        <option value="demo">Offline Grounded</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="openai">OpenAI GPT</option>
+        <option value="claude">Anthropic Claude</option>
+      </select>
+      <button class="primary" onclick="askQuestion()">Ask</button>
+    </div>
+    <div class="chips">
+      <button class="chip" onclick="useChip(this.textContent)">Why combine BM25 and TF-IDF in RAG?</button>
+      <button class="chip" onclick="useChip(this.textContent)">What does Uzbekistan Law LRU-547 require before calling cloud LLMs?</button>
+      <button class="chip" onclick="useChip(this.textContent)">What helped deliver Biznes maslahatchi AI in 48 hours?</button>
+    </div>
+    <div id="resultArea"></div>
+  </main>
+  <script>
+    async function loadDocs() {
+      const res = await fetch('/api/documents');
+      const data = await res.json();
+      const list = document.getElementById('docList');
+      list.innerHTML = '';
+      for (const doc of data.documents) {
+        const el = document.createElement('div');
+        el.className = 'doc-item';
+        el.innerHTML = `
+          <div>
+            <div class="doc-title">${escapeHtml(doc.title)}</div>
+            <div class="doc-meta">${doc.doc_type.toUpperCase()} · ${doc.chunk_count} chunks</div>
+          </div>
+          <button class="btn-del" onclick="deleteDoc(${doc.id})">✕</button>
+        `;
+        list.appendChild(el);
+      }
+    }
+    async function addDoc() {
+      const title = document.getElementById('docTitle').value.trim();
+      const content = document.getElementById('docContent').value.trim();
+      if (!title || !content) return;
+      await fetch('/api/documents', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title, content})
+      });
+      document.getElementById('docTitle').value = '';
+      document.getElementById('docContent').value = '';
+      await loadDocs();
+    }
+    async function deleteDoc(id) {
+      await fetch('/api/documents/' + id, {method: 'DELETE'});
+      await loadDocs();
+    }
+    function useChip(text) {
+      document.getElementById('questionInput').value = text;
+      askQuestion();
+    }
+    async function askQuestion() {
+      const question = document.getElementById('questionInput').value.trim();
+      if (!question) return;
+      const provider = document.getElementById('providerSelect').value;
+      const area = document.getElementById('resultArea');
+      area.innerHTML = '<div class="card">Searching & synthesizing...</div>';
+      const res = await fetch('/api/query', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({question, top_k: 4, provider})
+      });
+      const data = await res.json();
+      let sourcesHtml = '';
+      for (const ch of (data.retrieved_chunks || [])) {
+        sourcesHtml += `
+          <div class="source-card">
+            <div class="source-head">${escapeHtml(ch.doc_title)} (p.${ch.page_num}) · RRF=${ch.score} · BM25=#${ch.bm25_rank ?? '-'} · TF-IDF=#${ch.tfidf_rank ?? '-'}</div>
+            <div>${escapeHtml(ch.content)}</div>
+          </div>
+        `;
+      }
+      area.innerHTML = `
+        <div class="card">
+          <div class="badges">
+            <span class="badge">Provider: ${escapeHtml(data.provider)} (${escapeHtml(data.model)})</span>
+            <span class="badge">Confidence: ${escapeHtml(data.confidence)}</span>
+            <span class="badge">${data.latency_ms} ms</span>
+          </div>
+          <div class="answer">${escapeHtml(data.answer)}</div>
+          <div style="margin-top:16px;" class="section-label">Retrieved Evidence</div>
+          ${sourcesHtml || '<div class="subtitle">No matching chunks found.</div>'}
+        </div>
+      `;
+    }
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+    }
+    loadDocs();
+  </script>
+</body>
+</html>
